@@ -20,8 +20,6 @@ GRPC_ADDR = os.environ.get("GRPC_ADDR", "localhost:50051")
 
 app = FastAPI(title="Agent Gateway")
 
-app.mount("/static", StaticFiles(directory=os.path.join(os.path.dirname(__file__), "static")), name="static")
-
 
 def _grpc_channel():
     return grpc.insecure_channel(GRPC_ADDR)
@@ -289,3 +287,6 @@ async def ws_chat(ws: WebSocket, session_id: str):
         except Exception:
             pass
         ch.close()
+
+
+app.mount("/static", StaticFiles(directory=os.path.join(os.path.dirname(__file__), "static")), name="static")
