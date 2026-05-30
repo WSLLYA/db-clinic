@@ -1,8 +1,10 @@
 """
-Skill Registry — loads and indexes skills from two directories:
+Skill Registry — loads and indexes skills from multiple directories:
 
-  skills/case/      — Case Skills: structured diagnostic playbooks
-  skills/knowledge/ — Knowledge Skills: free-form GaussDB factual references
+  skills/case/       — Case Skills: original 35 structured diagnostic playbooks
+  skills/case-new/   — Case Skills: evolved 36 diagnostic playbooks (GaussDB-aware)
+  skills/extend_cases/ — Case Skills: user-generated diagnostic playbooks (via skill-generator)
+  skills/knowledge/  — Knowledge Skills: free-form GaussDB factual references
 
 Case Skills support two file formats:
   - YAML (.yaml / .yml): original structured format
@@ -303,14 +305,21 @@ def _load_skill_from_markdown(text: str) -> Optional[Skill]:
 
 class SkillRegistry:
     """
-    Loads all case skill files from the case skills directory (default: skills/case).
+    Loads all case skill files from one or more catalog directories.
     Supports YAML (.yaml / .yml) and Markdown (.md) formats.
     Provides lookup by ID and search by keyword.
+
+    catalog_dir can be a single directory path or a list of directory paths.
+    When multiple directories are provided, skills from all directories are
+    merged into a single registry (later directories can override earlier ones
+    if they have skills with the same id).
     """
 
-    def __init__(self, catalog_dir: str = "skills/case"):
+    def __init__(self, catalog_dir: str | list[str] = "skills/case"):
         self._skills: dict[str, Skill] = {}
-        self._load_catalog(catalog_dir)
+        dirs = [catalog_dir] if isinstance(catalog_dir, str) else catalog_dir
+        for d in dirs:
+            self._load_catalog(d)
 
     def _load_catalog(self, catalog_dir: str) -> None:
         if not os.path.isdir(catalog_dir):

@@ -16,6 +16,53 @@ APP_DB_PATH = os.environ.get(
     os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data", "db_clinic.db"),
 )
 
+_CREATE_SKILLS_TABLE = """
+CREATE TABLE IF NOT EXISTS skills (
+    id               TEXT    PRIMARY KEY,
+    name             TEXT    NOT NULL,
+    description      TEXT    NOT NULL DEFAULT '',
+    content          TEXT    NOT NULL DEFAULT '',
+    metadata         TEXT    NOT NULL DEFAULT '{}',
+    owner_id         TEXT    NOT NULL,
+    is_official      INTEGER NOT NULL DEFAULT 0,
+    is_published     INTEGER NOT NULL DEFAULT 0,
+    source_skill_id  TEXT,
+    created_at       TEXT    NOT NULL DEFAULT (datetime('now')),
+    updated_at       TEXT    NOT NULL DEFAULT (datetime('now'))
+);
+"""
+
+_CREATE_USERS_TABLE = """
+CREATE TABLE IF NOT EXISTS users (
+    id       TEXT    PRIMARY KEY,
+    username TEXT    NOT NULL UNIQUE
+);
+"""
+
+_CREATE_USER_ACTIVE_SKILLS_TABLE = """
+CREATE TABLE IF NOT EXISTS user_active_skills (
+    user_id  TEXT    NOT NULL,
+    skill_id TEXT    NOT NULL,
+    PRIMARY KEY (user_id, skill_id),
+    FOREIGN KEY (skill_id) REFERENCES skills(id) ON DELETE CASCADE
+);
+"""
+
+
+def init_db() -> None:
+    os.makedirs(os.path.dirname(APP_DB_PATH), exist_ok=True)
+    db = _get_db()
+    try:
+        db.executescript(
+            _CREATE_SKILLS_TABLE
+            + _CREATE_USERS_TABLE
+            + _CREATE_USER_ACTIVE_SKILLS_TABLE
+        )
+        db.commit()
+        log.info("app db initialized at %s", APP_DB_PATH)
+    finally:
+        db.close()
+
 
 def _get_db() -> sqlite3.Connection:
     db = sqlite3.connect(APP_DB_PATH)

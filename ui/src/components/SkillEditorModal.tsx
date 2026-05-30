@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import { api } from '../api';
 import { useUser } from '../context/UserContext';
 import type { Skill } from '../types';
+import SmartConvert from './SmartConvert';
 
 interface SkillEditorModalProps {
   open: boolean;
@@ -29,7 +30,7 @@ const TAB: React.CSSProperties = {
 
 export default function SkillEditorModal({ open, onClose, editSkill, onSaved }: SkillEditorModalProps) {
   const { user } = useUser();
-  const [tab, setTab] = useState<'form' | 'upload'>('form');
+  const [tab, setTab] = useState<'form' | 'upload' | 'smart'>('form');
 
   // Form fields
   const [name, setName] = useState('');
@@ -50,6 +51,31 @@ export default function SkillEditorModal({ open, onClose, editSkill, onSaved }: 
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const fileRef = useRef<HTMLInputElement>(null);
+
+  const handleSmartConverted = (data: {
+    name: string;
+    skill_type: string;
+    category: string;
+    description: string;
+    keywords: string[];
+    triggers: string[];
+    symptoms: string[];
+    evidence_required: string[];
+    evidence_optional: string[];
+    tags: string[];
+    content: string;
+  }) => {
+    setName(data.name);
+    setSkillType(data.skill_type || 'case');
+    setCategory(data.category);
+    setDescription(data.description);
+    setKeywords(data.keywords?.join(', ') || '');
+    setTriggers(data.triggers?.join(', ') || '');
+    setSymptoms(data.symptoms?.join(', ') || '');
+    setTags(data.tags?.join(', ') || '');
+    setContent(data.content);
+    setTab('form');
+  };
 
   useEffect(() => {
     if (!open) return;
@@ -155,20 +181,31 @@ export default function SkillEditorModal({ open, onClose, editSkill, onSaved }: 
     <div style={{
       position: 'fixed', inset: 0, zIndex: 9999, background: 'rgba(0,0,0,0.6)',
       display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20,
-    }} onClick={onClose}>
+    }}>
       <div style={{
         background: '#1a1d23', borderRadius: 12, width: '100%', maxWidth: 640,
         maxHeight: '90vh', overflow: 'auto', border: '1px solid #2d3139',
-        color: '#e0e0e0',
-      }} onClick={(e) => e.stopPropagation()}>
+        color: '#e0e0e0', position: 'relative',
+      }}>
+        <button onClick={onClose} style={{
+          position: 'absolute', top: 12, right: 12, width: 28, height: 28,
+          borderRadius: 6, border: '1px solid #2d3139', background: 'transparent',
+          color: 'var(--text-secondary)', fontSize: 16, cursor: 'pointer',
+          display: 'flex', alignItems: 'center', justifyContent: 'center', lineHeight: 1,
+        }}>✕</button>
         <div style={{ padding: '20px 24px 0', borderBottom: '1px solid #2d3139', display: 'flex' }}>
           <div onClick={() => setTab('form')} style={{ ...TAB, borderBottomColor: tab === 'form' ? 'var(--accent)' : 'transparent', color: tab === 'form' ? 'var(--text-primary)' : 'var(--text-secondary)' }}>
             表单创建
           </div>
           {!editSkill && (
-            <div onClick={() => setTab('upload')} style={{ ...TAB, borderBottomColor: tab === 'upload' ? 'var(--accent)' : 'transparent', color: tab === 'upload' ? 'var(--text-primary)' : 'var(--text-secondary)' }}>
-              文件上传
-            </div>
+            <>
+              <div onClick={() => setTab('upload')} style={{ ...TAB, borderBottomColor: tab === 'upload' ? 'var(--accent)' : 'transparent', color: tab === 'upload' ? 'var(--text-primary)' : 'var(--text-secondary)' }}>
+                文件上传
+              </div>
+              <div onClick={() => setTab('smart')} style={{ ...TAB, borderBottomColor: tab === 'smart' ? 'var(--accent)' : 'transparent', color: tab === 'smart' ? 'var(--text-primary)' : 'var(--text-secondary)' }}>
+                智能转换
+              </div>
+            </>
           )}
         </div>
 
@@ -247,8 +284,13 @@ export default function SkillEditorModal({ open, onClose, editSkill, onSaved }: 
             </div>
           )}
 
+          {tab === 'smart' && !editSkill && (
+            <SmartConvert onConverted={handleSmartConverted} />
+          )}
+
           {error && <p style={{ color: 'var(--danger)', fontSize: 13, marginTop: 12 }}>{error}</p>}
 
+          {tab !== 'smart' && (
           <div style={{ display: 'flex', gap: 8, marginTop: 20, justifyContent: 'flex-end' }}>
             <button onClick={onClose} style={{
               padding: '8px 20px', borderRadius: 6, border: '1px solid #2d3139',
@@ -265,6 +307,7 @@ export default function SkillEditorModal({ open, onClose, editSkill, onSaved }: 
               {saving ? '保存中...' : editSkill ? '更新' : '创建'}
             </button>
           </div>
+          )}
         </div>
       </div>
     </div>

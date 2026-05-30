@@ -57,6 +57,7 @@ type Action =
   | { type: 'error'; message: string; recoverable: boolean }
   | { type: 'config_checked'; hasApiKey: boolean }
   | { type: 'add_user_message'; content: string }
+  | { type: 'add_system_message'; content: string }
   | { type: 'set_input_enabled' }
   | { type: 'set_messages'; messages: ChatState['messages'] }
   | { type: 'clear_chat' };
@@ -144,6 +145,9 @@ function chatReducer(state: ChatState, action: Action): ChatState {
         messages: [...state.messages, { id: newId(), role: 'system', content: `❌ **Error:** ${action.message}` }],
       };
 
+    case 'add_system_message':
+      return { ...state, messages: [...state.messages, { id: newId(), role: 'system' as const, content: action.content }] };
+
     case 'set_input_enabled':
       return { ...state, inputDisabled: false };
 
@@ -196,8 +200,9 @@ export default function Chat() {
   const [state, dispatch] = useReducer(chatReducer, initialState);
   const [input, setInput] = useState('');
   const [sessionId, setSessionId] = useState<string | null>(null);
+  const wsConnectRef = useRef(true);
   const [sessions, setSessions] = useState<Session[]>([]);
-  const [status, setStatus] = useState<'initializing' | 'no-config' | 'ready' | 'creating' | 'resuming' | 'connecting' | 'connected' | 'error'>('initializing');
+  const [status, setStatus] = useState<'initializing' | 'no-config' | 'ready' | 'creating' | 'resuming' | 'connecting' | 'connected' | 'error' | 'expired'>('initializing');
   const [toolSidebarVisible, setToolSidebarVisible] = useState(false);
   const [skillSidebarVisible, setSkillSidebarVisible] = useState(false);
   const [skillSelectorOpen, setSkillSelectorOpen] = useState(false);
@@ -242,6 +247,7 @@ export default function Chat() {
   // Connect WebSocket when sessionId changes
   useEffect(() => {
     if (!sessionId) return;
+    if (!wsConnectRef.current) return;
     setStatus('connecting');
     ws.setOnMessage(handleWsMessage);
     ws.connect();
@@ -275,18 +281,21 @@ export default function Chat() {
     }
   };
 
-  const resumeSession = async (sid: string, sessionList: Session[]) => {
+  const resumeSession = async (sid: string, sessionList: Session[], createOnFail = true) => {
     setStatus('resuming');
     dispatch({ type: 'clear_chat' });
+    let resumeOk = false;
     try {
       await api(`/api/sessions/${sid}/resume`, { method: 'POST' });
+      resumeOk = true;
     } catch (e) {
-      // Session may have expired — create a new one
-      console.warn('resume failed, creating new session:', e);
-      await createSession();
-      return;
+      console.warn('resume failed:', e);
+      if (createOnFail) {
+        await createSession();
+        return;
+      }
     }
-    // Load history
+
     try {
       const historyData = await api<{ messages: Array<{ role: string; content: string }> }>(`/api/sessions/${sid}/history`);
       if (historyData.messages && historyData.messages.length > 0) {
@@ -300,8 +309,18 @@ export default function Chat() {
     } catch (e) {
       console.warn('load history failed:', e);
     }
-    setSessionId(sid);
-    setSessions(sessionList);
+
+    if (resumeOk) {
+      wsConnectRef.current = true;
+      setSessionId(sid);
+      setSessions(sessionList);
+    } else {
+      wsConnectRef.current = false;
+      setSessionId(sid);
+      setSessions(sessionList);
+      setStatus('expired');
+      dispatch({ type: 'add_system_message', content: '⚠️ 此会话已过期，无法继续对话。请点击 "+ New" 创建新会话。' });
+    }
   };
 
   const createSession = async () => {
@@ -312,6 +331,7 @@ export default function Chat() {
         const updated = [{ session_id: data.session_id, created_at_ms: data.created_at_ms || 0 }, ...prev];
         return updated;
       });
+      wsConnectRef.current = true;
       setSessionId(data.session_id);
     } catch (e) {
       setStatus('error');
@@ -323,7 +343,7 @@ export default function Chat() {
     if (sid === sessionId || ws.status === 'connecting') return;
     ws.disconnect();
     setSessionId(null);
-    await resumeSession(sid, sessions);
+    await resumeSession(sid, sessions, false);
   };
 
   const handleDeleteSession = async (sid: string) => {
@@ -336,9 +356,9 @@ export default function Chat() {
         setSessionId(null);
         dispatch({ type: 'clear_chat' });
         if (updated.length > 0) {
-          await resumeSession(updated[0].session_id, updated);
+          await resumeSession(updated[0].session_id, updated, false);
         } else {
-          await createSession();
+          setStatus('ready');
         }
       }
     } catch (e) {
@@ -468,6 +488,8 @@ export default function Chat() {
     ? 'var(--warning)'
     : status === 'connected'
     ? 'var(--success)'
+    : status === 'expired'
+    ? 'var(--warning)'
     : 'var(--text-secondary)';
 
   // -------- Render --------
@@ -524,6 +546,7 @@ export default function Chat() {
               : status === 'creating' ? 'Creating session...'
               : status === 'resuming' ? 'Resuming session...'
               : status === 'connecting' ? 'Connecting...'
+              : status === 'expired' ? '会话已过期'
               : 'Disconnected'}
           </span>
           {state.isThinking && <span style={{ color: 'var(--warning)', fontSize: 12 }}>Thinking...</span>}
@@ -608,8 +631,8 @@ export default function Chat() {
             value={input}
             onChange={handleInputChange}
             onKeyDown={handleKeyDown}
-            placeholder={state.inputDisabled ? '等待响应...' : '描述数据库问题...'}
-            disabled={state.inputDisabled}
+            placeholder={state.inputDisabled ? '等待响应...' : status === 'expired' ? '会话已过期，请创建新会话' : '描述数据库问题...'}
+            disabled={state.inputDisabled || status === 'expired'}
             rows={1}
             style={inputStyle}
           />
@@ -622,7 +645,7 @@ export default function Chat() {
               停止
             </button>
           ) : (
-            <button onClick={sendMessage} disabled={!input.trim() || state.inputDisabled} style={{
+            <button onClick={sendMessage} disabled={!input.trim() || state.inputDisabled || status === 'expired'} style={{
               padding: '10px 20px', borderRadius: 8, border: 'none',
               background: input.trim() && !state.inputDisabled ? 'var(--accent)' : '#555',
               color: '#fff', fontSize: 14, fontWeight: 600,

@@ -148,6 +148,7 @@ async def _startup_init_db():
         _lg.handlers.clear()
         _lg.propagate = True
     await db.init_db()
+    db_skills.init_db()
 
     # Bootstrap admin user from environment variables
     admin_username = os.environ.get("ADMIN_USERNAME", "").strip()
@@ -827,6 +828,158 @@ async def skills_publish(
     return {"is_published": is_published}
 
 
+@app.post("/api/skills/smart-convert")
+async def skills_smart_convert(
+    body: dict,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
+    text = body.get("text", "")
+    skill_type = body.get("skill_type", "case")
+    if not text.strip():
+        raise HTTPException(status_code=400, detail="text required")
+
+    skill_type_label = "Case 诊断技能" if skill_type == "case" else "Knowledge 参考技能"
+
+    system_prompt = (
+        "你是一个 Skill 格式转换专家。用户会给你一段不规范的数据库故障/诊断/知识描述，"
+        "你需要将其转换为 db-clinic 标准的 SKILL.md JSON 格式。\n\n"
+        f"目标类型：{skill_type_label}\n\n"
+        "输出必须是一个合法的 JSON 对象，包含以下字段：\n"
+        "- name: 技能名称（中英双语，如 '慢查询诊断 / Slow Query Diagnosis'）\n"
+        "- skill_type: 'case' 或 'knowledge'\n"
+        "- category: 分类标签（如 lock, slow_sql, connection）\n"
+        "- description: 一行描述\n"
+        "- keywords: 关键词数组（中英双语混合，如 ['死锁', 'deadlock', '慢查询', 'slow_query']）\n"
+        "- triggers: 触发条件数组（正则表达式风格，如 ['deadlock detected', 'query.*timeout']）\n"
+        "- symptoms: 症状数组（仅 case 类型，如 ['query hanging', 'high CPU usage']）\n"
+        "- evidence_required: 必需证据数组（仅 case 类型）\n"
+        "- evidence_optional: 可选证据数组（仅 case 类型）\n"
+        "- tags: 标签数组（仅 knowledge 类型）\n"
+        "- content: 完整的 Markdown body 内容，结构为：\n"
+        "  - ## 根因分析（Root Cause）\n"
+        "  - ## 诊断步骤（Diagnosis Steps），包含 SQL 查询（使用参数化占位符如 <target_table>, <slow_sql>）\n"
+        "  - ## 恢复手段（Recovery）\n"
+        "  - ## 预防措施（Prevention）\n\n"
+        "重要规则：\n"
+        "1. SQL 必须兼容 GaussDB（用 dbe_perf.statement 替代 pg_stat_statements，"
+        "用 EXPLAIN ANALYZE 替代 EXPLAIN (BUFFERS)，用 wait_status 替代 wait_event_type）\n"
+        "2. keywords 必须包含中英文双语关键词\n"
+        "3. SQL 中使用参数化占位符（<target_table>, <slow_sql> 等）\n"
+        "4. 仅输出 JSON，不要输出其他文本\n\n"
+        "示例输出格式：\n"
+        '{"name":"慢查询诊断/Slow Query","skill_type":"case","category":"slow_sql",'
+        '"description":"诊断 JOIN 全表扫描导致的查询超时","keywords":["慢查询","slow_query","全表扫描","full_table_scan"],'
+        '"triggers":["query.*timeout","EXPLAIN.*Seq Scan"],"symptoms":["查询超时","高CPU占用"],'
+        '"evidence_required":["pg_stat_activity显示慢查询"],"evidence_optional":["EXPLAIN未走索引"],'
+        '"content":"## 根因分析\\nJOIN在大表上做全表扫描导致超时\\n\\n## 诊断步骤\\n'
+        '1. 查询 dbe_perf.statement 找慢SQL: SELECT query FROM dbe_perf.statement WHERE <slow_sql>\\n'
+        '2. EXPLAIN ANALYZE 确认执行计划\\n\\n## 恢复手段\\n添加复合索引\\n\\n## 预防措施\\n定期巡检索引覆盖率"}'
+    )
+
+    config = await _get_user_llm_config(current_user["id"])
+    model = config.model or ""
+    provider = config.provider or ""
+    api_key = config.api_key or ""
+    base_url = config.base_url or ""
+    
+    if not model or not provider:
+        raise HTTPException(
+            status_code=400,
+            detail="请先在「设置」页面配置 LLM 模型和 Provider，才能使用智能转换功能。",
+        )
+    
+    api_config = None
+    if api_key:
+        api_config = agent_pb2.ApiConfig(
+            provider=provider,
+            api_key=api_key,
+            base_url=base_url,
+        )
+
+    import asyncio
+
+    def _call_grpc():
+        with _grpc_channel() as ch:
+            stub = agent_pb2_grpc.AgentServiceStub(ch)
+            session_resp = stub.CreateSession(
+                agent_pb2.CreateSessionRequest(
+                    user_id=str(current_user["id"]),
+                    model=model,
+                    system_prompts=[system_prompt],
+                    api_config=api_config,
+                )
+            )
+            session_id = session_resp.session_id
+
+            chat_input = agent_pb2.ChatInput(session_id=session_id)
+            chat_input.user_message.CopyFrom(
+                agent_pb2.UserMessage(content="请将以下描述转换为标准 Skill 格式：\n\n" + text)
+            )
+            def input_gen():
+                yield chat_input
+
+            full_response = ""
+            error_msg = ""
+            try:
+                for output in stub.Chat(input_gen()):
+                    field = output.WhichOneof("payload")
+                    if field == "text_delta":
+                        full_response += output.text_delta.content
+                    elif field == "thinking_delta":
+                        pass
+                    elif field == "turn_complete":
+                        break
+                    elif field == "error":
+                        error_msg = output.error.message
+                        break
+                    elif field == "usage_update":
+                        pass
+            except grpc.RpcError as e:
+                error_msg = str(e)
+            finally:
+                try:
+                    stub.CloseSession(agent_pb2.CloseSessionRequest(session_id=session_id))
+                except Exception:
+                    pass
+        return full_response, error_msg
+
+    try:
+        full_response, error_msg = await asyncio.wait_for(
+            asyncio.to_thread(_call_grpc), timeout=120.0
+        )
+    except asyncio.TimeoutError:
+        raise HTTPException(
+            status_code=504,
+            detail="智能转换超时（120秒），请检查 LLM 配置是否正确或网络是否通畅，也可以尝试缩短输入文本后重试。",
+        )
+    if error_msg:
+        raise HTTPException(
+            status_code=500,
+            detail=f"LLM error: {error_msg}",
+        )
+
+    import re as _re
+    json_match = _re.search(r"\{[\s\S]*\}", full_response)
+    if not json_match:
+        raise HTTPException(
+            status_code=500,
+            detail="LLM response does not contain valid JSON. Raw response: " + full_response[:500],
+        )
+
+    try:
+        skill_data = json.loads(json_match.group())
+    except json.JSONDecodeError as e:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Failed to parse LLM JSON: {e}. Raw: " + full_response[:500],
+        )
+
+    return {
+        "skill_data": skill_data,
+        "raw_response": full_response,
+    }
+
+
 @app.post("/api/skills/upload")
 async def skills_upload(
     request: Request,
@@ -892,7 +1045,7 @@ class _ChatInputIterator:
 
     def __next__(self):
         item = self._q.get()
-        if item is None or self._done:
+        if item is None:
             raise StopIteration
         return item
 

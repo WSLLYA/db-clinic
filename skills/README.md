@@ -1,19 +1,27 @@
 # skills — 诊断知识库
 
-结构化的 DBA 诊断知识体系，包含 35 个诊断案例剧本（case skills）和 4 类领域参考知识（knowledge skills），通过语义匹配动态注入 system prompt。
+结构化的 DBA 诊断知识体系，包含 36 个诊断案例剧本（case-new skills）、用户可扩展的诊断剧本（extend_cases）、4 类领域参考知识（knowledge skills），以及一个 Skill 生成器（skill-generator）。通过语义匹配动态注入 system prompt。
 
 ## 目录结构
 
 ```
 skills/
-├── base.py        # Skill、DiagnosticStep、RootCause 数据类
-├── registry.py    # SkillRegistry：加载并管理所有 Skill
-├── matcher.py     # SkillMatcher：语义匹配，选出 top-K 相关 Skill
-├── case/          # 35 个诊断案例 Skill（每个为独立目录，含 SKILL.md）
-└── knowledge/     # 4 个领域参考知识（每个为独立目录）
+├── base.py              # Skill、DiagnosticStep、RootCause 数据类
+├── registry.py          # SkillRegistry：加载并管理所有 Skill（支持多目录）
+├── matcher.py           # SkillMatcher：语义匹配，选出 top-K 相关 Skill
+├── simple_matcher.py    # SimpleSkillMatcher：轻量匹配（支持 extend_cases）
+├── case/                # 35 个诊断案例 Skill（原始版本）
+├── case-new/            # 36 个诊断案例 Skill（GaussDB 增强版本）
+├── extend_cases/        # 用户生成的扩展 Skill（通过 skill-generator 创建）
+├── knowledge/           # 4 个领域参考知识（每个为独立目录）
+└── skill-generator/     # Skill 生成器（将自然语言描述转换为标准 Skill 格式）
+    ├── SKILL.md         # 主技能定义
+    ├── references/      # 格式规范、示例、GaussDB 参考
+    ├── scripts/         # 验证和格式化脚本
+    └── assets/          # 模板文件
 ```
 
-## case/ — 诊断案例 Skill（35 个）
+## case-new/ — 诊断案例 Skill（36 个）
 
 每个 case 目录包含一个 `SKILL.md` 文件，使用带 frontmatter 的 Markdown 格式。
 
@@ -21,7 +29,7 @@ skills/
 
 | Skill | 诊断场景 |
 |-------|---------|
-| `slow_sql_diagnosis` | 通用慢 SQL 诊断 |
+| `slow_query_diagnosis` | GaussDB 慢查询综合诊断 |
 | `missing_index_order_query` | 订单/范围查询缺少索引 |
 | `missing_index_login` | 登录场景缺少索引 |
 | `stale_statistics_wrong_plan` | 统计信息过期导致错误执行计划 |
@@ -61,37 +69,63 @@ skills/
 
 ```markdown
 ---
-id: slow_sql_diagnosis
-name: "Slow SQL Diagnosis"
-category: slow_sql
+id: slow_query_diagnosis
+name: "慢查询诊断 - 基于 GaussDB 慢 SQL 视图与执行计划的慢查询根因分析"
+category: diagnose
 keywords:
-  - slow
-  - "seq scan"
-  - "full table scan"
+  - 慢查询
+  - slow query
+  - statement_history
 triggers:
+  - "Seq Scan on"
   - "duration:\\s*\\d+ ms"
 symptoms:
-  - "Query takes much longer than expected"
+  - "用户反馈查询响应时间明显变长"
 evidence_required:
   - sql_text
   - explain_plan
 ---
 
+## 根因
+
+慢查询通常由缺少索引、统计信息陈旧、JOIN 缺少连接键索引等原因引起。
+
 ## 诊断步骤
 
-1. 获取完整的慢 SQL 文本
-2. 使用 `analyze_sql` 进行 SQL 结构分析
-3. 使用 `get_explain_plan` 获取执行计划
+### 步骤 1
+**操作**：获取慢查询列表
+- 工具：`execute_sql`
+- 执行语句：
+```sql
+SELECT query, elapsed_ms FROM statement_history ORDER BY elapsed_ms DESC LIMIT 20;
+```
+**现象**：出现执行时间长的查询。
+**现象分析**：需进一步获取执行计划。
 
-## 根因与修复
+---
+## 恢复手段
 
-### 缺少索引（概率 75%）
-- **识别特征**：大表上的 Seq Scan，cost 估算很高
-- **修复方案**：`CREATE INDEX CONCURRENTLY idx_name ON table(col);`
+### 根因1：缺失索引（概率 75%）
+**描述**：WHERE 条件列缺少索引。
+**具体命令**：
+```sql
+CREATE INDEX CONCURRENTLY idx_name ON table(col);
+```
+```
 
-### 统计信息过期（概率 65%）
-- **识别特征**：estimated rows >> actual rows
-- **修复方案**：`VACUUM ANALYZE table_name;`
+---
+
+## extend_cases/ — 用户扩展 Skill
+
+用户通过 `skill-generator` 生成的诊断剧本保存于此目录。这些 Skill 与 `case-new/` 使用相同的格式，被 SkillRegistry 和 SkillMatcher 自动加载和匹配。
+
+创建方式：
+1. 使用 `skill-generator` Skill 将自然语言描述转换为标准格式
+2. 手动在 `skills/extend_cases/` 下创建新目录并编写 `SKILL.md`
+
+验证方式：
+```bash
+python skills/skill-generator/scripts/validate_skill.py skills/extend_cases/<skill_id> --skill-type case --check-conflict
 ```
 
 ---
@@ -107,16 +141,37 @@ evidence_required:
 
 ---
 
+## skill-generator/ — Skill 生成器
+
+将不规范的自然语言描述自动转换为 db-clinic 的 Case 诊断技能或 Knowledge 参考技能格式。
+
+核心流程：
+1. **理解意图** — 从描述中提取问题类别、症状、诊断步骤
+2. **结构化映射** — 将信息映射到 YAML frontmatter 和 Markdown body 字段
+3. **编写 Skill** — 生成完整的 SKILL.md 内容，确保 GaussDB 准确性
+4. **验证完善** — 运行 `scripts/validate_skill.py` 验证格式合规性
+5. **保存展示** — 保存到 `skills/extend_cases/` 并向用户展示
+
+参考文件：
+- `references/skill_format_spec.md` — 格式规范
+- `references/skill_examples.md` — 完整示例
+- `references/gaussdb_reference.md` — GaussDB 专项知识速查
+
+---
+
 ## registry.py — SkillRegistry
 
-启动时自动扫描并加载所有 Skill：
+启动时自动扫描并加载所有 Skill。支持多目录加载：
 
 ```python
-registry = SkillRegistry()
-# 自动扫描 skills/case/ 和 skills/knowledge/
+# 单目录（向后兼容）
+registry = SkillRegistry("skills/case-new")
 
-skills = registry.get_all()                    # 获取所有 Skill
-skill = registry.get_by_id("slow_sql_diagnosis")  # 按 ID 获取
+# 多目录（合并加载）
+registry = SkillRegistry(["skills/case-new", "skills/extend_cases"])
+
+skills = registry.all()                  # 获取所有 Skill
+skill = registry.get("slow_sql_diagnosis")  # 按 ID 获取
 ```
 
 ---
@@ -135,26 +190,30 @@ score = 0
 ```
 
 ```python
-matcher = SkillMatcher(registry)
+# 包含 extend_cases 的完整匹配
+case_reg = SkillRegistry(["skills/case-new", "skills/extend_cases"])
+knowledge_reg = KnowledgeSkillRegistry()
+extend_reg = SkillRegistry("skills/extend_cases")
+matcher = SimpleSkillMatcher(case_reg, knowledge_reg, extend_reg)
 
-# 选出 top-K 相关 Skill
-matched = matcher.match(
-    query="我的 SELECT 查询跑了 30 秒",
-    evidence_store=session.evidence,
-    top_k=3
-)
-
-# 调试：查看各 Skill 的评分详情
-matcher.explain(query, evidence_store)
+matched = matcher.match("我的 SELECT 查询跑了 30 秒", top_k=3)
+context = matcher.build_context(matched)
 ```
 
 ---
 
 ## 添加新 Skill
 
-1. 在 `skills/case/` 下创建新目录：`mkdir skills/case/<skill_name>`
-2. 创建 `SKILL.md`，参考现有文件填写 frontmatter 和内容
-3. 重启服务，`SkillRegistry` 自动加载（无需修改代码）
-4. 验证：`GET /api/skills` 确认新 Skill 出现
+### 方式一：使用 Skill 生成器（推荐）
+
+向 Agent 描述你的诊断场景，skill-generator 会自动将描述转换为标准 SKILL.md 格式并保存到 `skills/extend_cases/`。
+
+### 方式二：手动创建
+
+1. 在 `skills/extend_cases/` 下创建新目录：`mkdir skills/extend_cases/<skill_name>`
+2. 创建 `SKILL.md`，参考 `skills/case-new/` 中的现有文件填写 frontmatter 和内容
+3. 运行验证：`python skills/skill-generator/scripts/validate_skill.py skills/extend_cases/<skill_name> --check-conflict`
+4. 重启服务，`SkillRegistry` 自动加载（无需修改代码）
+5. 验证：`GET /api/skills` 确认新 Skill 出现
 
 **命名建议**：目录名使用小写加下划线，与 `id` 字段保持一致。

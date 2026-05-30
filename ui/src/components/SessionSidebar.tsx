@@ -67,7 +67,7 @@ export default function SessionSidebar({ sessions, activeSessionId, onSelect, on
               style={{
                 background: 'none', border: 'none', color: '#666', cursor: 'pointer',
                 fontSize: 10, padding: '2px 4px', borderRadius: 4,
-                visibility: s.session_id === activeSessionId ? 'visible' : 'hidden',
+                opacity: 1,
               }}
               title="Delete session"
             >

@@ -3,6 +3,7 @@ import { api } from '../api';
 import { useUser } from '../context/UserContext';
 import SkillCard from '../components/SkillCard';
 import SkillEditorModal from '../components/SkillEditorModal';
+
 import type { Skill, MySkillsData } from '../types';
 
 const CONTAINER: React.CSSProperties = {
@@ -34,7 +35,6 @@ export default function MySkills() {
     } catch (e) {
       const msg = e instanceof Error ? e.message : '';
       if (msg.includes('expired') || msg.includes('Invalid token') || msg.includes('401')) {
-        // Token expired during session — clear auth state and show login prompt
         logout();
         return;
       }
@@ -212,6 +212,7 @@ export default function MySkills() {
         editSkill={editSkill}
         onSaved={handleSaved}
       />
+
     </div>
   );
 }
