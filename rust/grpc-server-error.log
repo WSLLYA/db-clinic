@@ -1,0 +1,7 @@
+   Compiling agent-grpc-server v0.1.0 (D:\code\db-clinic\rust\crates\agent-grpc-server)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 7.03s
+     Running `target\x86_64-pc-windows-gnu\debug\agent-grpc-server.exe --addr 0.0.0.0:50051 --skills-dir ../skills`
+[SkillEngine] loaded 40 skills (35 case, 5 knowledge)
+agent-grpc-server listening on 0.0.0.0:50051 (mock_mode=false)
+created session session-1779679877740-0 (model=GLM-5, mock=false)
+error: process didn't exit successfully: `target\x86_64-pc-windows-gnu\debug\agent-grpc-server.exe --addr 0.0.0.0:50051 --skills-dir ../skills` (exit code: 0xffffffff)

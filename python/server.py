@@ -23,6 +23,7 @@ from pydantic import BaseModel
 
 import db
 import db_skills
+import db_skill_admin
 import paths
 from models import UserRegister, UserLogin, TokenResponse, UserResponse, LLMConfig
 from tool_usage_guidance import TOOL_USAGE_GUIDANCE
@@ -154,6 +155,23 @@ async def _startup_init_db():
         _lg.propagate = True
     await db.init_db()
 
+    # Bootstrap admin user from environment variables FIRST (needed for skill seeding)
+    admin_username = os.environ.get("ADMIN_USERNAME", "").strip()
+    admin_password = os.environ.get("ADMIN_PASSWORD", "").strip()
+    if admin_username and admin_password:
+        hashed = auth_mod.hash_password(admin_password)
+        user_id = await db.create_user(admin_username, hashed)
+        if user_id is not None:
+            await db.set_user_role(user_id, "admin")
+            log.info("bootstrapped admin user: %s (id=%s)", admin_username, user_id)
+        else:
+            existing = await db.get_user_by_username(admin_username)
+            if existing:
+                await db.update_user_password(existing["id"], hashed)
+                if existing.get("role") != "admin":
+                    await db.set_user_role(existing["id"], "admin")
+                log.info("updated existing user to admin: %s (id=%s)", admin_username, existing["id"])
+
     # Seed official skills from file system if DB is empty
     try:
         count = await asyncio.to_thread(db_skills.get_skill_count)
@@ -194,23 +212,6 @@ async def _startup_init_db():
             log.info("seeded %d official skills from file system", seeded)
     except Exception:
         log.exception("failed to seed official skills")
-
-    # Bootstrap admin user from environment variables
-    admin_username = os.environ.get("ADMIN_USERNAME", "").strip()
-    admin_password = os.environ.get("ADMIN_PASSWORD", "").strip()
-    if admin_username and admin_password:
-        hashed = auth_mod.hash_password(admin_password)
-        user_id = await db.create_user(admin_username, hashed)
-        if user_id is not None:
-            await db.set_user_role(user_id, "admin")
-            log.info("bootstrapped admin user: %s (id=%s)", admin_username, user_id)
-        else:
-            existing = await db.get_user_by_username(admin_username)
-            if existing:
-                await db.update_user_password(existing["id"], hashed)
-                if existing.get("role") != "admin":
-                    await db.set_user_role(existing["id"], "admin")
-                log.info("updated existing user to admin: %s (id=%s)", admin_username, existing["id"])
 
 
 # ---------- Auth helpers ----------
@@ -940,6 +941,76 @@ async def admin_delete_user(
             detail="Cannot delete your own account",
         )
     await db.delete_user_cascade(user_id)
+    return {"ok": True}
+
+
+# ---------- Admin Skill Management endpoints ----------
+
+@app.get("/api/admin/skills/stats")
+async def admin_skill_stats(
+    current_user: Dict[str, Any] = Depends(require_admin),
+):
+    stats = await asyncio.to_thread(db_skill_admin.get_skill_stats)
+    return stats
+
+
+@app.get("/api/admin/skills")
+async def admin_list_skills(
+    is_approved: int = None,
+    is_official: int = None,
+    search: str = "",
+    current_user: Dict[str, Any] = Depends(require_admin),
+):
+    skills = await asyncio.to_thread(
+        db_skill_admin.get_all_skills,
+        is_approved=is_approved,
+        is_official=is_official,
+        search=search,
+    )
+    return {"skills": skills}
+
+
+@app.post("/api/admin/skills/{skill_id}/approve")
+async def admin_approve_skill(
+    skill_id: str,
+    body: dict,
+    current_user: Dict[str, Any] = Depends(require_admin),
+):
+    approved = body.get("approved", 1)
+    if approved not in [0, 1, 2]:
+        raise HTTPException(status_code=400, detail="approved must be 0, 1, or 2")
+    ok = await asyncio.to_thread(db_skill_admin.approve_skill, skill_id, approved)
+    if not ok:
+        raise HTTPException(status_code=404, detail="Skill not found")
+    log.info("admin %s approved skill %s (status=%s)", current_user["username"], skill_id, approved)
+    return {"ok": True}
+
+
+@app.post("/api/admin/skills/{skill_id}/rate")
+async def admin_rate_skill(
+    skill_id: str,
+    body: dict,
+    current_user: Dict[str, Any] = Depends(require_admin),
+):
+    rating = body.get("rating", 0)
+    if rating < 0 or rating > 5:
+        raise HTTPException(status_code=400, detail="rating must be between 0 and 5")
+    ok = await asyncio.to_thread(db_skill_admin.rate_skill, skill_id, rating)
+    if not ok:
+        raise HTTPException(status_code=404, detail="Skill not found")
+    log.info("admin %s rated skill %s (rating=%s)", current_user["username"], skill_id, rating)
+    return {"ok": True}
+
+
+@app.delete("/api/admin/skills/{skill_id}")
+async def admin_delete_skill(
+    skill_id: str,
+    current_user: Dict[str, Any] = Depends(require_admin),
+):
+    ok = await asyncio.to_thread(db_skill_admin.delete_skill_admin, skill_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail="Skill not found")
+    log.info("admin %s deleted skill %s", current_user["username"], skill_id)
     return {"ok": True}
 
 

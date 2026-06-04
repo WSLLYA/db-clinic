@@ -61,6 +61,8 @@ CREATE TABLE IF NOT EXISTS skills (
     owner_id         INTEGER NOT NULL,
     is_official      INTEGER NOT NULL DEFAULT 0,
     is_published     INTEGER NOT NULL DEFAULT 0,
+    is_approved      INTEGER NOT NULL DEFAULT 0,
+    rating           REAL    NOT NULL DEFAULT 0,
     source_skill_id  TEXT,
     created_at       TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at       TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -111,6 +113,17 @@ async def init_db() -> None:
     try:
         await db.execute("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'user'")
         log.info("migration: added role column to users table")
+    except Exception:
+        pass  # column already exists
+    # Migration: add is_approved and rating columns to skills table
+    try:
+        await db.execute("ALTER TABLE skills ADD COLUMN is_approved INTEGER NOT NULL DEFAULT 0")
+        log.info("migration: added is_approved column to skills table")
+    except Exception:
+        pass  # column already exists
+    try:
+        await db.execute("ALTER TABLE skills ADD COLUMN rating REAL NOT NULL DEFAULT 0")
+        log.info("migration: added rating column to skills table")
     except Exception:
         pass  # column already exists
     await db.commit()

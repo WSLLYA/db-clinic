@@ -9,6 +9,7 @@ const Settings = lazy(() => import('./pages/Settings'));
 const SkillsSquare = lazy(() => import('./pages/SkillsSquare'));
 const MySkills = lazy(() => import('./pages/MySkills'));
 const AdminPage = lazy(() => import('./pages/AdminPage'));
+const SkillAdminPage = lazy(() => import('./pages/SkillAdminPage'));
 
 function Loading() {
   return <div style={{ padding: 40, textAlign: 'center', color: 'var(--text-secondary)' }}>加载中...</div>;
@@ -31,6 +32,7 @@ export default function App() {
             <Route path="/skills-square" element={<SkillsSquare />} />
             <Route path="/my-skills" element={<MySkills />} />
             <Route path="/admin" element={<AdminPage />} />
+            <Route path="/skill-admin" element={<SkillAdminPage />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         </Suspense>

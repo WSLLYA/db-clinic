@@ -35,19 +35,6 @@ export default function AdminPage() {
     loadUsers();
   }, [user, navigate, loadUsers]);
 
-  const handleDelete = async (targetUser: AdminUser) => {
-    if (targetUser.id === Number(user?.id)) return;
-    if (!confirm(`确认删除用户 "${targetUser.username}"（ID: ${targetUser.id}）？\n该用户的所有技能和配置将被永久删除。`)) return;
-    try {
-      await api(`/api/admin/users/${targetUser.id}`, { method: 'DELETE' });
-      setUsers((prev) => prev.filter((u) => u.id !== targetUser.id));
-      setMessage(`用户 "${targetUser.username}" 已删除.`);
-      setTimeout(() => setMessage(''), 3000);
-    } catch (e) {
-      setMessage(`删除失败: ${e instanceof Error ? e.message : 'error'}`);
-    }
-  };
-
   const roleBadge = (role: string) => {
     const isAdmin = role === 'admin';
     return (
@@ -93,7 +80,7 @@ export default function AdminPage() {
                 <th style={thStyle}>角色</th>
                 <th style={thStyle}>技能数</th>
                 <th style={thStyle}>注册时间</th>
-                <th style={thStyle}>操作</th>
+                <th style={thStyle}>注册时间</th>
               </tr>
             </thead>
             <tbody>
@@ -104,23 +91,6 @@ export default function AdminPage() {
                   <td style={tdStyle}>{roleBadge(u.role)}</td>
                   <td style={tdStyle}>{u.skill_count}</td>
                   <td style={tdStyle}>{new Date(u.created_at * 1000).toLocaleString()}</td>
-                  <td style={tdStyle}>
-                    {u.id !== Number(user?.id) && (
-                      <button
-                        onClick={() => handleDelete(u)}
-                        style={{
-                          padding: '4px 12px', borderRadius: 4, border: '1px solid var(--danger)',
-                          background: 'transparent', color: 'var(--danger)', cursor: 'pointer',
-                          fontSize: 12,
-                        }}
-                      >
-                        删除
-                      </button>
-                    )}
-                    {u.id === Number(user?.id) && (
-                      <span style={{ color: 'var(--text-muted)', fontSize: 12 }}>当前用户</span>
-                    )}
-                  </td>
                 </tr>
               ))}
             </tbody>

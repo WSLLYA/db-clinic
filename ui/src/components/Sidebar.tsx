@@ -53,7 +53,12 @@ export default function Sidebar({ onShowLogin }: SidebarProps) {
           </NavLink>
           {user?.role === 'admin' && (
             <NavLink className="nav-item" to="/admin">
-              <span className="nav-icon">🛡️</span> 管理
+              <span className="nav-icon">🛡️</span> 用户管理
+            </NavLink>
+          )}
+          {user?.role === 'admin' && (
+            <NavLink className="nav-item" to="/skill-admin">
+              <span className="nav-icon">🔧</span> 技能管理
             </NavLink>
           )}
         </nav>

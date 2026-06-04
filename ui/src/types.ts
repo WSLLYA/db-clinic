@@ -48,11 +48,30 @@ export interface Skill {
   owner_id: string | null;
   is_official: number;
   is_published: number;
+  is_approved: number; // 0=pending, 1=approved, 2=rejected
+  rating: number; // 0-5
   source_skill_id: string | null;
   source_is_official?: number | null; // 1=official source, 0=community source, null=user-created
   created_at: string;
   updated_at: string;
   username?: string; // included in square published skills
+  owner_name?: string; // included in admin list
+  category?: string; // from metadata
+  skill_type?: string; // from metadata
+}
+
+// ---------- Skill Admin Stats ----------
+export interface SkillStatsResponse {
+  total: number;
+  official: number;
+  community: number;
+  pending_review: number;
+  average_rating: number;
+  published: number;
+}
+
+export interface AdminSkillListResponse {
+  skills: Skill[];
 }
 
 export interface SkillMeta {
